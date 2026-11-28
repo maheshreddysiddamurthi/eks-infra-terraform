@@ -1,0 +1,104 @@
+on:
+  workflow_call:
+    inputs:
+      account-id:
+        required: true
+        type: string
+      aws-region:
+        required: true
+        type: string
+      working-directory:
+        required: true
+        type: string
+      backend-file:
+        required: true
+        type: string
+      var-file:
+        required: true
+        type: string
+      environment:
+        required: true
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  TERRAFORM_VERSION: 1.11.4
+  TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE: true
+  TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform.d/plugin-cache
+  INFRA_PLAN_NAME: "${{ github.sha }}-${{inputs.environment}}-infra-plan"
+
+jobs:
+  apply:
+    runs-on: ${{ inputs.vpn-enabled == 'true' && 'Linux-arm-infra' || 'ubuntu-latest' }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    timeout-minutes: 120
+
+    environment: ${{ inputs.environment }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: Repo
+
+      - name: Downloading the artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: "${{env.INFRA_PLAN_NAME}}"
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+
+      - name: Config Terraform plugin cache
+        run: mkdir --parents ${{ env.TF_PLUGIN_CACHE_DIR }}
+
+      - name: Cache Terraform
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.TF_PLUGIN_CACHE_DIR }}
+          key: ${{ runner.os }}-terraform-${{ inputs.working-directory }}-${{ steps.get-date.outputs.date }}
+
+      - name: configure aws credentials for applier
+        id: assumeapplier
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::${{ inputs.account-id }}:role/githubActionsApplier
+          aws-region: ${{ inputs.aws-region }}
+
+      - name: Terraform Init
+        id: init
+        run: terraform init -input=false -no-color
+        env:
+          TF_CLI_ARGS_init: "-backend-config=${{ inputs.backend-file }}"
+
+      - name: Terraform Apply
+        id: apply
+        if: steps.assumeapplier.outcome == 'success'
+        run: terraform apply -no-color -auto-approve -input=false ${{github.workspace}}/${{env.INFRA_PLAN_NAME}}
+
+      - name: Terraform Save Output to Summary
+        if: steps.apply.outcome == 'success'
+        run: |
+          terraform output -no-color > /tmp/${{env.INFRA_PLAN_NAME}}-output.txt
+          echo "<details><summary><h3>Expand for Terraform full output</summary></h3>" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo '```tf' >> $GITHUB_STEP_SUMMARY
+          cat /tmp/${{env.INFRA_PLAN_NAME}}-output.txt >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+
+      - name: Save Outputs to GitHub Repository Variable
+        if: steps.apply.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ steps.generate_token.outputs.token }}
+        run: |
+          RAW_NAME="TF_OUT_${{ inputs.environment }}_${{ inputs.aws-region }}"
+          VAR_NAME=$(echo "$RAW_NAME" | tr '-' '_' | tr '[:lower:]' '[:upper:]')
+          gh variable set "$VAR_NAME" --body "$(< /tmp/${{env.INFRA_PLAN_NAME}}-output.txt)"
