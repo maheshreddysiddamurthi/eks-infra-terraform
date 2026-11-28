@@ -1,0 +1,138 @@
+on:
+  workflow_call:
+    inputs:
+      account-id:
+        required: true
+        type: string
+      aws-region:
+        required: true
+        type: string
+      working-directory:
+        required: true
+        type: string
+      backend-file:
+        required: true
+        type: string
+      var-file:
+        required: true
+        type: string
+      environment:
+        required: true
+        type: string
+      tf-targets:
+        required: false
+        type: string
+        default: ""
+
+    outputs:
+      TFPlanExitCode:
+        value: ${{ jobs.plan.outputs.TFPlanExitCode }}
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  TERRAFORM_VERSION: 1.11.4
+  TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE: true
+  TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform.d/plugin-cache
+
+jobs:
+  plan:
+    runs-on: "ubuntu-latest"
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    timeout-minutes: 30
+
+    outputs:
+      TFPlanExitCode: ${{ steps.plan.outputs.TFPlanExitCode}}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: Repo
+      # added this step for temporary debugging
+      - name: Print actor name
+        run: |
+          echo "Actor: ${{ github.actor }}"
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+
+      - name: Config Terraform plugin cache
+        run: mkdir --parents ${{ env.TF_PLUGIN_CACHE_DIR }}
+
+      - name: Cache Terraform
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.TF_PLUGIN_CACHE_DIR }}
+          key: ${{ runner.os }}-terraform-${{ inputs.working-directory }}-${{ steps.get-date.outputs.date }}
+
+      - name: configure aws credentials for planner
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::${{ inputs.account-id }}:role/TF_Github_Action
+          aws-region: ${{ inputs.aws-region }}
+
+      - name: Terraform Init
+        id: init
+        run: terraform init -input=false -no-color
+        env:
+          TF_CLI_ARGS_init: "-backend-config=${{ inputs.backend-file }}"
+
+      - name: Terraform Plan
+        id: plan
+        continue-on-error: true
+        run: |
+          set +e
+          terraform plan -no-color -detailed-exitcode -var-file='${{ inputs.var-file }}' ${{ inputs.tf-targets }} -out='/tmp/${{ github.sha }}-${{inputs.environment}}-infra-plan'
+          TFPlanExitCode="$?"
+          echo "TFPlanExitCode=$TFPlanExitCode"
+          echo "TFPlanExitCode=$TFPlanExitCode" >> $GITHUB_OUTPUT
+
+      - name: Tf-plan-Check
+        if: ${{ steps.plan.outputs.TFPlanExitCode == 1 }}
+        run: |
+          echo "Terraform plan Failure...!"
+          exit 1
+
+      - name: Terraform Save Output
+        if: steps.plan.outcome == 'success' && steps.plan.outputs.TFPlanExitCode == 2
+        run: |
+          terraform show -no-color "/tmp/${{ github.sha }}-${{inputs.environment}}-infra-plan" > /tmp/${{inputs.environment}}-infra-plan.txt
+
+      - name: Adding TF Output to summary
+        if: steps.plan.outcome == 'success' && steps.plan.outputs.TFPlanExitCode == 0
+        run: |
+          terraform output -no-color > /tmp/${{ github.sha }}-${{inputs.environment}}-output.txt
+          echo "<details><summary><h3>Expand for Terraform full output</summary></h3>" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo '```tf' >> $GITHUB_STEP_SUMMARY
+          cat /tmp/${{ github.sha }}-${{inputs.environment}}-output.txt >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+
+      - name: Save Outputs to GitHub Repository Variable
+        if: steps.plan.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ steps.generate_token.outputs.token }}
+        run: |
+          RAW_NAME="TF_OUT_${{ inputs.environment }}_${{ inputs.aws-region }}"
+          VAR_NAME=$(echo "$RAW_NAME" | tr '-' '_' | tr '[:lower:]' '[:upper:]')
+
+          terraform output -no-color > /tmp/${{ github.sha }}-var-output.txt
+          gh variable set "$VAR_NAME" --body "$(< /tmp/${{ github.sha }}-var-output.txt)"
+
+      - name: archiving
+        if: steps.plan.outcome == 'success' && steps.plan.outputs.TFPlanExitCode == 2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          if-no-files-found: error
+          name: "${{ github.sha }}-${{inputs.environment}}-infra-plan"
+          path: |
+            /tmp/${{inputs.environment}}-infra-plan.txt
+            /tmp/${{ github.sha }}-${{inputs.environment}}-infra-plan
