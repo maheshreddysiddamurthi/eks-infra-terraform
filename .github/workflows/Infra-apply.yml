@@ -93,12 +93,3 @@ jobs:
           echo '```tf' >> $GITHUB_STEP_SUMMARY
           cat /tmp/${{env.INFRA_PLAN_NAME}}-output.txt >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
-
-      - name: Save Outputs to GitHub Repository Variable
-        if: steps.apply.outcome == 'success'
-        env:
-          GH_TOKEN: ${{ steps.generate_token.outputs.token }}
-        run: |
-          RAW_NAME="TF_OUT_${{ inputs.environment }}_${{ inputs.aws-region }}"
-          VAR_NAME=$(echo "$RAW_NAME" | tr '-' '_' | tr '[:lower:]' '[:upper:]')
-          gh variable set "$VAR_NAME" --body "$(< /tmp/${{env.INFRA_PLAN_NAME}}-output.txt)"

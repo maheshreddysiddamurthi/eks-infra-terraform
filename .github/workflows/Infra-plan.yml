@@ -112,17 +112,6 @@ jobs:
           cat /tmp/${{ github.sha }}-${{inputs.environment}}-output.txt >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
 
-      - name: Save Outputs to GitHub Repository Variable
-        if: steps.plan.outcome == 'success'
-        env:
-          GH_TOKEN: ${{ steps.generate_token.outputs.token }}
-        run: |
-          RAW_NAME="TF_OUT_${{ inputs.environment }}_${{ inputs.aws-region }}"
-          VAR_NAME=$(echo "$RAW_NAME" | tr '-' '_' | tr '[:lower:]' '[:upper:]')
-
-          terraform output -no-color > /tmp/${{ github.sha }}-var-output.txt
-          gh variable set "$VAR_NAME" --body "$(< /tmp/${{ github.sha }}-var-output.txt)"
-
       - name: archiving
         if: steps.plan.outcome == 'success' && steps.plan.outputs.TFPlanExitCode == 2
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
