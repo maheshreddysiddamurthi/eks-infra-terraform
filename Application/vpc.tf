@@ -1,4 +1,3 @@
-# prod/vpc.tf
 data "aws_availability_zones" "available" {
   filter {
     name   = "opt-in-status"
@@ -13,13 +12,14 @@ module "vpc" {
   name = "${var.cluster_name}-vpc"
   cidr = "10.0.0.0/16"
 
-  azs              = slice(data.aws_availability_zones.available.names, 0, 3)
-  public_subnets   = ["10.0.1.0/24", "10.0.2.0/24", "10.0.3.0/24"]
-  private_subnets  = ["10.0.16.0/20", "10.0.32.0/20", "10.0.48.0/20"] # 4,096 IPs per AZ for VPC CNI
-  database_subnets = ["10.0.100.0/24", "10.0.101.0/24", "10.0.102.0/24"]
+  # 2 AZs x 2 subnets per AZ (1 public + 1 private) = 4 subnets total (EKS minimum)
+  azs             = slice(data.aws_availability_zones.available.names, 0, 2)
+  public_subnets  = ["10.0.1.0/24", "10.0.2.0/24"]
+  private_subnets = ["10.0.16.0/20", "10.0.32.0/20"] # 4,096 IPs per AZ for VPC CNI
 
+  # Single NAT Gateway to save ~$65/mo in practice environment
   enable_nat_gateway     = true
-  single_nat_gateway     = true # Set to `true` in a personal AWS account to save ~$65/mo
+  single_nat_gateway     = true
   one_nat_gateway_per_az = false
 
   enable_dns_hostnames = true
@@ -36,7 +36,7 @@ module "vpc" {
   }
 }
 
-# Free S3 Gateway Endpoint (keeps ECR image pulls & Loki logs off NAT Gateway)
+# Free S3 Gateway Endpoint (keeps ECR image pulls & logs off NAT Gateway)
 resource "aws_vpc_endpoint" "s3" {
   vpc_id            = module.vpc.vpc_id
   service_name      = "com.amazonaws.${var.region}.s3"

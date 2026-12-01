@@ -11,10 +11,11 @@ module "eks" {
   cluster_endpoint_public_access  = true
   cluster_endpoint_private_access = true
 
-  # Control Plane Logging
-  cluster_enabled_log_types = ["api", "audit", "authenticator"]
+  # Control Plane Audit Logging (7-day retention saves CloudWatch storage cost)
+  cluster_enabled_log_types              = ["api", "audit", "authenticator"]
+  cloudwatch_log_group_retention_in_days = 7
 
-  # Encrypt Kubernetes Secrets at rest with KMS
+  # Encrypt Kubernetes Secrets at rest with KMS (7-day minimum deletion window on destroy)
   create_kms_key                  = true
   enable_kms_key_rotation         = true
   kms_key_deletion_window_in_days = 7
@@ -76,13 +77,13 @@ module "eks" {
     }
   }
 
-  # Small On-Demand Managed Node Group strictly for critical system controllers
+  # Graviton (ARM64) On-Demand System Node (~20% cheaper than x86 t3.medium; full ARM64 add-on support)
   eks_managed_node_groups = {
     system = {
-      ami_type       = "AL2023_x86_64_STANDARD"
-      instance_types = ["t3.medium"] # Use ["m6i.large"] in real production
+      ami_type       = "AL2023_ARM_64_STANDARD"
+      instance_types = ["t4g.medium"] # Use ["m7g.large"] x 2 in real production for multi-AZ HA
 
-      min_size     = 1 # Use 2 in real production for multi-AZ HA
+      min_size     = 1
       max_size     = 2
       desired_size = 1
 
