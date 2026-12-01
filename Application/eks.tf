@@ -21,6 +21,27 @@ module "eks" {
   # Modern EKS Access Entries (replaces legacy aws-auth ConfigMap)
   authentication_mode                      = "API"
   enable_cluster_creator_admin_permissions = true # Grants your GitHub Actions IAM role admin access
+  access_entries = {
+    eksadmin = {
+      principal_arn = aws_iam_role.eksadmin.arn
+      policy_associations = {
+        admin = {
+          policy_arn   = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+          access_scope = { type = "cluster" }
+        }
+      }
+    }
+
+    eksreadonly = {
+      principal_arn = aws_iam_role.eksreadonly.arn
+      policy_associations = {
+        view = {
+          policy_arn   = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSViewPolicy"
+          access_scope = { type = "cluster" }
+        }
+      }
+    }
+  }
 
   # Enable Control Plane audit & authenticator logs to CloudWatch
   cluster_enabled_log_types = ["api", "audit", "authenticator"]
