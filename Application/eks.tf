@@ -1,9 +1,3 @@
-terraform {
-  backend "s3" {
-  }
-}
-
-# prod/eks.tf
 module "eks" {
   source  = "terraform-aws-modules/eks/aws"
   version = "~> 20.31"
@@ -14,37 +8,19 @@ module "eks" {
   vpc_id     = module.vpc.vpc_id
   subnet_ids = module.vpc.private_subnets
 
-  # Keep public access enabled temporarily while bootstrapping; lock down to private/VPN later
   cluster_endpoint_public_access  = true
   cluster_endpoint_private_access = true
 
-  # Modern EKS Access Entries (replaces legacy aws-auth ConfigMap)
-  authentication_mode                      = "API"
-  enable_cluster_creator_admin_permissions = true # Grants your GitHub Actions IAM role admin access
-  access_entries = {
-    eksadmin = {
-      principal_arn = aws_iam_role.eksadmin.arn
-      policy_associations = {
-        admin = {
-          policy_arn   = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
-          access_scope = { type = "cluster" }
-        }
-      }
-    }
-
-    eksreadonly = {
-      principal_arn = aws_iam_role.eksreadonly.arn
-      policy_associations = {
-        view = {
-          policy_arn   = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSViewPolicy"
-          access_scope = { type = "cluster" }
-        }
-      }
-    }
-  }
-
-  # Enable Control Plane audit & authenticator logs to CloudWatch
+  # Control Plane Logging
   cluster_enabled_log_types = ["api", "audit", "authenticator"]
+
+  # Encrypt Kubernetes Secrets at rest with KMS
+  create_kms_key                  = true
+  enable_kms_key_rotation         = true
+  kms_key_deletion_window_in_days = 7
+  cluster_encryption_config = {
+    resources = ["secrets"]
+  }
 
   # Core EKS Add-ons
   cluster_addons = {
@@ -52,7 +28,7 @@ module "eks" {
       before_compute = true
       most_recent    = true
       configuration_values = jsonencode({
-        enableNetworkPolicy = "true" # Enables native Kubernetes NetworkPolicies
+        enableNetworkPolicy = "true"
       })
     }
     eks-pod-identity-agent = {
@@ -64,27 +40,68 @@ module "eks" {
       most_recent    = true
     }
     coredns = {
-      most_recent = true # Installed AFTER system nodes are Ready
+      most_recent = true
     }
   }
 
-  # Dedicated On-Demand System Node Group for CoreDNS, Karpenter, ArgoCD, ALB Controller
-  eks_managed_node_groups = {
-    system = {
-      ami_type       = "AL2023_x86_64_STANDARD"
-      instance_types = ["m6i.large"]
+  # Modern EKS Access Entries (Replaces legacy aws-auth ConfigMap)
+  authentication_mode                      = "API"
+  enable_cluster_creator_admin_permissions = true
 
-      min_size     = 2
-      max_size     = 3
-      desired_size = 2
+  access_entries = {
+    eksadmin = {
+      principal_arn = aws_iam_role.eksadmin.arn
 
-      labels = {
-        role = "system"
+      policy_associations = {
+        admin = {
+          policy_arn = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+          access_scope = {
+            type = "cluster"
+          }
+        }
+      }
+    }
+
+    eksreadonly = {
+      principal_arn = aws_iam_role.eksreadonly.arn
+
+      policy_associations = {
+        view = {
+          policy_arn = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSViewPolicy"
+          access_scope = {
+            type = "cluster"
+          }
+        }
       }
     }
   }
 
-  # Tag the primary node security group so Karpenter EC2NodeClass can auto-discover it
+  # Small On-Demand Managed Node Group strictly for critical system controllers
+  eks_managed_node_groups = {
+    system = {
+      ami_type       = "AL2023_x86_64_STANDARD"
+      instance_types = ["t3.medium"] # Use ["m6i.large"] in real production
+
+      min_size     = 1 # Use 2 in real production for multi-AZ HA
+      max_size     = 2
+      desired_size = 1
+
+      labels = {
+        role = "system"
+      }
+
+      # Prevents regular application pods from using leftover space on system nodes
+      taints = {
+        addons = {
+          key    = "CriticalAddonsOnly"
+          value  = "true"
+          effect = "NO_SCHEDULE"
+        }
+      }
+    }
+  }
+
+  # Tag node security group for Karpenter discovery
   node_security_group_tags = {
     "karpenter.sh/discovery" = var.cluster_name
   }
