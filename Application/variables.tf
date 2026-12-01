@@ -16,5 +16,5 @@ variable "cluster_name" {
 variable "cluster_version" {
   type        = string
   description = "Kubernetes version"
-  default     = "1.31"
+  default     = "1.37"
 }
