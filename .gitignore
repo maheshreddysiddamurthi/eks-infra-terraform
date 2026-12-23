@@ -1,0 +1,34 @@
+# Local .terraform directories (matches at any depth, including Application/.terraform/)
+.terraform/
+
+# .tfstate files (state can contain secrets and should use a remote backend)
+*.tfstate
+*.tfstate.*
+
+# Saved Terraform plan files (can contain sensitive data and large binaries)
+*.tfplan
+tfplan
+
+# Crash log files
+crash.log
+crash.*.log
+
+# Variable files (often contain credentials or environment secrets)
+*.tfvars
+*.tfvars.json
+
+# Override files
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Transient state lock info
+.terraform.tfstate.lock.info
+
+# Terraform CLI configuration files
+.terraformrc
+terraform.rc
+
+# macOS metadata files
+.DS_Store
